@@ -6,7 +6,15 @@ set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
-add_executable(athena src/main.cpp src/chess.cpp src/zobrist.cpp src/evaluation.cpp src/search.cpp)
+add_executable(athena
+    src/main.cpp
+    src/chess.cpp
+    src/zobrist.cpp
+    src/evaluation.cpp
+    src/search.cpp
+    src/transposition_table.cpp
+    src/uci.cpp
+)
 
 target_include_directories(athena PRIVATE src)
 

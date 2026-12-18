@@ -2,8 +2,7 @@
 #include "evaluation.hpp"
 #include "search.hpp"
 #include "zobrist.hpp"
-
-#include <iostream>
+#include "uci.hpp"
 
 using namespace athena;
 
@@ -51,30 +50,8 @@ void perftDivide(Position& position, int depth) {
 int main() {
     Zobrist::init();
 
-    constexpr auto START_FEN = "r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 0 1";
-                               //"rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
-
-    try {
-        Position position = fromFen(START_FEN);
-
-        //perftDivide(position, 4);
-
-        std::cout << "Board evaluation: " << Evaluation::evaluate(position) << "\n";
-
-        // Searching
-        Search::SearchResult result = Search::findBestMove(position, 4);
-
-        std::cout << "Depth: " << result.depth << '\n';
-        std::cout << "Score: " << result.score << '\n';
-        std::cout << "Nodes: " << result.nodes << '\n';
-
-        if (result.hasMove) {
-            std::cout << "Best move: " << moveToUci(result.bestMove) << '\n';
-        }
-    } catch (const std::exception& e) {
-        std::cerr << e.what() << '\n';
-        return 1;
-    }
+    UCI uci;
+    uci.loop();
 
     return 0;
 }
