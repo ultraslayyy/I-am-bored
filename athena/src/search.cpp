@@ -10,6 +10,14 @@
 #include <optional>
 #include <thread>
 
+
+#include <iostream>
+
+/**
+ * @todo
+ * - If in check only go through moves starting from initial moves that stop check
+ */
+
 namespace athena::Search {
 
 namespace {
@@ -36,6 +44,11 @@ struct KillerMove {
 
 using Clock = std::chrono::steady_clock;
 
+struct SearchTimeBudget {
+    std::optional<Clock::time_point> softDeadline;
+    std::optional<Clock::time_point> hardDeadline;
+};
+
 struct SearchContext {
     std::array<std::array<KillerMove, MAX_KILLER_MOVES>, MAX_SEARCH_PLY> killers{};
 
@@ -52,7 +65,8 @@ struct SearchContext {
 
     std::stop_token stopToken{};
 
-    std::optional<Clock::time_point> deadline;
+    std::optional<Clock::time_point> softDeadline;
+    std::optional<Clock::time_point> hardDeadline;
 
     std::shared_ptr<SearchControl> control;
 
@@ -88,8 +102,8 @@ struct SearchContext {
             }
         }
 
-        if ((nodes & 1023) == 0) {
-            if (deadline && Clock::now() >= *deadline) {
+        if ((nodes & 63) == 0) {
+            if (hardDeadline && Clock::now() >= *hardDeadline) {
                 stopped = true;
 
                 if (shared) {
@@ -546,55 +560,129 @@ static bool negamax(Position& position, int depth, int ply, int alpha, int beta,
 
 // Time helpers
 
-int allocateTime(int remaining, int increment, int movesToGo) {
-    if (remaining <= 0) {
-        return 1;
+static double calculateComplexity(Position& position, const MoveList& moves) {
+    const Colour us    = position.sideToMove;
+    const Colour enemy = opposite(us);
+
+    double complexity = 0.0;
+
+    complexity += std::min(1.0, static_cast<double>(moves.size) / 40.0) * 0.10;
+
+    int captures   = 0;
+    int promotions = 0;
+    int checks     = 0;
+
+    for (const Move& move : moves) {
+        if (isTacticalMove(position, move) && !move.isPromotion()) {
+            ++captures;
+        }
+
+        if (move.isPromotion()) {
+            ++promotions;
+        }
+
+        Undo undo = makeMove(position, move);
+        if (inCheck(position, enemy)) {
+            ++checks;
+        }
+        unmakeMove(position, move, undo);
     }
 
-    const int moves = movesToGo > 0 ? movesToGo : 30;
+    complexity += std::min(1.0, static_cast<double>(captures)   / 8.0) * 0.20;
+    complexity += std::min(1.0, static_cast<double>(promotions) / 2.0) * 0.15;
+    complexity += std::min(1.0, static_cast<double>(checks)     / 6.0) * 0.20;
 
-    const int allocation = remaining / moves + increment * 4 / 5;
+    if (inCheck(position, us)) {
+        complexity += 0.25;
+    }
 
-    return std::clamp(allocation, 1, std::max(1, remaining / 3));
+    int materialUs    = 0;
+    int materialEnemy = 0;
+
+    for (int type = 0; type < 5; ++type) {
+        const auto pieceType = static_cast<PieceType>(type);
+
+        materialUs    += std::popcount(position.getPieces(us,    pieceType)) * pieceValue(pieceType);
+        materialEnemy += std::popcount(position.getPieces(enemy, pieceType)) * pieceValue(pieceType);
+    }
+
+    const int imbalance = std::abs(materialUs - materialEnemy);
+
+    complexity += std::min(1.0, static_cast<double>(imbalance) / 1500.0) * 0.15;
+
+    return std::clamp(complexity, 0.0, 1.0);
 }
 
-static std::optional<Clock::time_point> calculateDeadline(const Position& position, const SearchLimits& limits) {
+static SearchTimeBudget calculateTimeBudget(const Position& position, const SearchLimits& limits, double complexity) {
+    SearchTimeBudget budget{};
+
     if (limits.infinite || limits.ponder) {
-        return std::nullopt;
+        return budget;
     }
 
-    int time = 0;
+    const auto now = Clock::now();
 
     if (limits.moveTime > 0) {
-        time = limits.moveTime;
-    } else {
-        const bool white = position.sideToMove == Colour::White;
+        const int usable   = std::max(1, limits.moveTime - std::min(30, limits.moveTime / 10));
+        const int softTime = std::max(1, usable * 7 / 10);
 
-        const int remaining = white ? limits.whiteTime : limits.blackTime;
+        budget.softDeadline = now + std::chrono::milliseconds(softTime);
+        budget.hardDeadline = now + std::chrono::milliseconds(usable);
 
-        const int increment = white ? limits.whiteIncrement : limits.blackIncrement;
-
-        if (remaining >= 0) {
-            time = allocateTime(remaining, increment, limits.movesToGo);
-        }
+        return budget;
     }
 
-    if (time <= 0) {
-        return std::nullopt;
+    const bool white = position.sideToMove == Colour::White;
+
+    const int remaining = white ? limits.whiteTime      : limits.blackTime;
+    const int increment = white ? limits.whiteIncrement : limits.blackIncrement;
+
+    if (remaining < 0) {
+        return budget;
     }
 
-    // Leave a small safety margin.
-    time = std::max(1, time - 5);
+    const int reserve = std::max(50, remaining / 50);
 
-    return Clock::now() + std::chrono::milliseconds(time);
+    const int usable = std::max(1, remaining - reserve - limits.moveOverhead);
+
+    const int expectedMoves = limits.movesToGo > 0 ? limits.movesToGo : 40;
+
+    const int baseTime = usable * 7 / (10 * expectedMoves);
+
+    const int incrementTime = std::min(increment * 4 / 5, usable / 10);
+
+    const double complexityFactor = 0.65 + complexity * 0.85;
+
+    const int targetTime = std::max(1, static_cast<int>((baseTime + incrementTime) * complexityFactor));
+
+    const int hardTime = std::min(usable, std::max(targetTime, targetTime * 3 / 2));
+    const int softTime = targetTime;
+
+    budget.softDeadline = now + std::chrono::milliseconds(softTime);
+    budget.hardDeadline = now + std::chrono::milliseconds(hardTime);
+
+    auto msUntil = [](const auto& deadline) -> int64_t {
+        if (!deadline) return -1;
+        return std::chrono::duration_cast<std::chrono::milliseconds>(*deadline - Clock::now()).count();
+    };
+
+    std::cerr
+        << "[TIME] Remaining: " << remaining << "ms\n"
+        << "[TIME] Increment: " << increment << "ms\n"
+        << "[TIME] Complexity: " << complexity << '\n'
+        << "[TIME] Soft: " << msUntil(budget.softDeadline) << "ms\n"
+        << "[TIME] Hard: " << msUntil(budget.hardDeadline) << "ms\n";
+
+    return budget;
 }
 
-static void helperSearch(Position position, const SearchLimits& limits, TranspositionTable& tt, const std::shared_ptr<SharedSearchState>& shared, std::stop_token stopToken, MoveList moves) {
+static void helperSearch(Position position, const SearchLimits& limits, TranspositionTable& tt, const std::shared_ptr<SharedSearchState>& shared, std::stop_token stopToken, MoveList moves, const SearchTimeBudget& timeBudget) {
     SearchContext context{};
 
     context.stopToken = stopToken;
     context.shared    = shared;
-    context.deadline  = calculateDeadline(position, limits);
+    context.softDeadline = timeBudget.softDeadline;
+    context.hardDeadline = timeBudget.hardDeadline;
     context.control   = limits.control;
 
     Move ttMove{};
@@ -664,6 +752,10 @@ static void helperSearch(Position position, const SearchLimits& limits, Transpos
         tt.store(position.hash, depth, scoreToTT(bestScore, 0), Bound::Exact, bestMove, true);
 
         orderMoves(position, moves, context, 0, &bestMove);
+
+        if (context.softDeadline && Clock::now() >= *context.softDeadline) {
+            break;
+        }
     }
 }
 
@@ -676,10 +768,9 @@ SearchResult findBestMove(Position& position, const SearchLimits& limits, Transp
 
     SearchContext context{};
 
-    context.stopToken = stopToken;
-    context.shared    = shared;
-    context.deadline  = calculateDeadline(position, limits);
-    context.control   = limits.control;
+    context.stopToken    = stopToken;
+    context.shared       = shared;
+    context.control      = limits.control;
 
     const auto start = Clock::now();
 
@@ -711,6 +802,11 @@ SearchResult findBestMove(Position& position, const SearchLimits& limits, Transp
         return result;
     }
 
+    const double complexity = calculateComplexity(position, moves);
+    const SearchTimeBudget timeBudget = calculateTimeBudget(position, limits, complexity);
+
+    context.softDeadline = timeBudget.softDeadline;
+    context.hardDeadline = timeBudget.hardDeadline;
     result.bestMove = moves[0];
     result.hasMove  = true;
     result.score    = evaluateForSideToMove(position);
@@ -732,8 +828,8 @@ SearchResult findBestMove(Position& position, const SearchLimits& limits, Transp
     const int threadCount = std::clamp(limits.threads, 1, 64);
     workers.reserve(threadCount - 1);
     for (int i = 1; i < threadCount; ++i) {
-        workers.emplace_back([position, limits, &tt, shared, moves](std::stop_token workerStopToken) mutable {
-            helperSearch(position, limits, tt, shared, workerStopToken, std::move(moves));
+        workers.emplace_back([position, limits, &tt, shared, moves, timeBudget](std::stop_token workerStopToken) mutable {
+            helperSearch(position, limits, tt, shared, workerStopToken, std::move(moves), timeBudget);
         });
     }
 
@@ -854,6 +950,10 @@ SearchResult findBestMove(Position& position, const SearchLimits& limits, Transp
             }
 
             onInfo(info);
+        }
+
+        if (context.softDeadline && Clock::now() >= *context.softDeadline) {
+            break;
         }
     }
 

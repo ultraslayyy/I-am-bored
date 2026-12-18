@@ -282,7 +282,7 @@ void UCI::handleGo(const std::string& command) {
 
             --i;
         } else if (token == "mate") {
-            // Convert mate-in-N into a maximum search depth.
+            // mate-in-N -> maximum search depth.
             limits.depth = std::min(2 * readValue(), 128);
         } else {
             throw std::invalid_argument("Unknown go parameter: " + token);
@@ -295,20 +295,9 @@ void UCI::handleGo(const std::string& command) {
         throw std::invalid_argument("Invalid search limits.");
     }
 
-    // Determine the time allocation.
-    if (!limits.infinite && limits.moveTime == 0) {
-        const int remaining = position_.sideToMove == Colour::White ? limits.whiteTime : limits.blackTime;
-
-        const int increment = position_.sideToMove == Colour::White ? limits.whiteIncrement : limits.blackIncrement;
-
-        if (remaining >= 0) {
-            const int usableTime = std::max(0, remaining - moveOverhead_);
-
-            limits.moveTime = Search::allocateTime(usableTime, increment, limits.movesToGo);
-        }
-    }
-
     limits.threads = threads_;
+
+    limits.moveOverhead = moveOverhead_;
 
     startSearch(limits);
 }

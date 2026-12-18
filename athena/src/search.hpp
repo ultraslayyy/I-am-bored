@@ -38,6 +38,7 @@ struct SearchLimits {
     bool infinite = false;
     bool ponder = false;
 
+    int moveOverhead = 30;
 
     std::vector<Move> searchMoves;
 
@@ -77,8 +78,6 @@ struct SearchResult {
 using InfoCallback = std::function<void(const SearchInfo&)>;
 
 SearchResult findBestMove(Position& position, const SearchLimits& limits, TranspositionTable& tt, std::stop_token stopToken, InfoCallback onInfo = {});
-
-int allocateTime(int remaining, int increment, int movesToGo);
 
 void ponderHit(const std::shared_ptr<SearchControl>& control);
 
