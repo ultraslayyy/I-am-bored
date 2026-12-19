@@ -13,6 +13,13 @@
 #include <optional>
 #include <thread>
 
+/**
+ * @todo
+ * - Reverse Futility Pruning
+ * - Futility Pruning
+ * - Late Move Pruning
+ */
+
 namespace athena::Search {
 
 using Clock = std::chrono::steady_clock;
@@ -137,6 +144,10 @@ static SearchTimeBudget calculateTimeBudget(const Position& position, const Sear
     return budget;
 }
 
+// for tuning: try 15, 25, 50, and 100
+constexpr int ASPIRATION_WINDOW = 25;
+constexpr int MAX_ASPIRATION_WINDOW = INFINITY_SCORE;
+
 static void helperSearch(Position position, const SearchLimits& limits, TranspositionTable& tt, const std::shared_ptr<SharedSearchState>& shared, std::stop_token stopToken, MoveList moves, const SearchTimeBudget& timeBudget) {
     SearchContext context{};
 
@@ -158,73 +169,108 @@ static void helperSearch(Position position, const SearchLimits& limits, Transpos
 
     const int maxDepth = std::clamp(limits.depth, 1, MAX_SEARCH_PLY - 2);
 
+    int previousScore = evaluateForSideToMove(position);
+
     for (int depth = 1; depth <= maxDepth; ++depth) {
         if (context.shouldStop()) {
             break;
         }
 
-        context.pvLength.fill(0);
+        int delta = ASPIRATION_WINDOW;
 
-        int alpha      = -INFINITY_SCORE;
-        const int beta =  INFINITY_SCORE;
+        int alpha = -INFINITY_SCORE;
+        int beta  =  INFINITY_SCORE;
 
-        int bestScore = -INFINITY_SCORE;
+        if (depth > 1) {
+            alpha = std::max(-INFINITY_SCORE, previousScore - delta);
+            beta  = std::min( INFINITY_SCORE, previousScore + delta);
+        }
+
+        bool iterationCompleted = false;
 
         Move bestMove{};
         bool hasBestMove = false;
+        int  bestScore   = -INFINITY_SCORE;
 
-        bool firstMove = true;
+        while (!iterationCompleted) {
+            context.pvLength.fill(0);
 
-        bool completedIteration = true;
+            bestScore = -INFINITY_SCORE;
+            hasBestMove = false;
 
-        for (std::size_t i = 0; i < moves.size; ++i) {
-            if (context.shouldStop()) {
-                completedIteration = false;
-                break;
-            }
+            bool completedSearch = true;
+            int  searchAlpha = alpha;
 
-            const Move move = moves[i];
+            for (std::size_t i = 0; i < moves.size; ++i) {
+                if (context.shouldStop()) {
+                    completedSearch = false;
+                    break;
+                }
 
-            Undo undo = makeMove(position, move);
+                const Move move = moves[i];
 
-            int score = 0;
+                Undo undo = makeMove(position, move);
 
-            bool completed = false;
+                int score = 0;
+                bool completed = false;
 
-            if (firstMove) {
-                completed = negamax(position, depth - 1, 1, -beta, -alpha, context, tt, score);
-                score = -score;
-            } else {
-                completed = negamax(position, depth - 1, 1, -alpha - 1, -alpha, context, tt, score);
-                score = -score;
-
-                if (completed && score > alpha && score < beta) {
-                    completed = negamax(position, depth - 1, 1, -beta, -alpha, context, tt, score);
+                if (i == 0) {
+                    completed = negamax(position, depth - 1, 1, -beta, -searchAlpha, context, tt, score);
                     score = -score;
+                } else {
+                    completed = negamax(position, depth - 1, 1, -searchAlpha - 1, -searchAlpha, context, tt, score);
+                    score = -score;
+
+                    if (completed && score > searchAlpha && score < beta) {
+                        completed = negamax(position, depth - 1, 1, -beta, -searchAlpha, context, tt, score);
+                        score = -score;
+                    }
+                }
+
+                unmakeMove(position, move, undo);
+
+                if (!completed) {
+                    completedSearch = false;
+                    break;
+                }
+
+                if (score > bestScore) {
+                    bestScore   = score;
+                    bestMove    = move;
+                    hasBestMove = true;
+                }
+
+                searchAlpha = std::max(searchAlpha, score);
+
+                if (searchAlpha >= beta) {
+                    break;
                 }
             }
 
-            unmakeMove(position, move, undo);
-
-            if (!completed) {
-                completedIteration = false;
+            if (!completedSearch || !hasBestMove) {
                 break;
             }
 
-            firstMove = false;
-
-            if (score > bestScore) {
-                bestScore = score;
-                bestMove  = move;
-                hasBestMove = true;
+            if (bestScore <= alpha) {
+                alpha = std::max(-INFINITY_SCORE, alpha - delta);
+                delta = std::min(MAX_ASPIRATION_WINDOW, delta * 2);
+                continue;
             }
 
-            alpha = std::max(alpha, score);
+            if (bestScore >= beta) {
+                beta  = std::min(INFINITY_SCORE, beta + delta);
+                delta = std::min(MAX_ASPIRATION_WINDOW, delta * 2);
+                continue;
+            }
+
+            iterationCompleted = true;
         }
 
-        if (!completedIteration || !hasBestMove) {
+        if (!iterationCompleted) {
             break;
         }
+
+        previousScore = bestScore;
 
         tt.store(position.hash, depth, scoreToTT(bestScore, 0), Bound::Exact, bestMove, true);
 
@@ -327,109 +373,144 @@ SearchResult findBestMove(Position& position, const SearchLimits& limits, Transp
     const int maxDepth = std::clamp(limits.depth, 1, MAX_SEARCH_PLY - 2);
 
     for (int depth = 1; depth <= maxDepth; ++depth) {
-        context.pvLength.fill(0);
-
-        context.selectiveDepth = 0;
-
         if (context.shouldStop()) {
             break;
         }
 
+        int delta = ASPIRATION_WINDOW;
+
         int alpha = -INFINITY_SCORE;
-        const int beta = INFINITY_SCORE;
+        int beta  =  INFINITY_SCORE;
 
-        int iterationBestScore = -INFINITY_SCORE;
-
-        Move iterationBestMove{};
-        bool iterationHasMove = false;
-
-        bool completedIteration = true;
-
-        for (std::size_t moveIndex = 0; moveIndex < moves.size; ++moveIndex) {
-            const Move& move = moves[moveIndex];
-
-            if (context.shouldStop()) {
-                completedIteration = false;
-                break;
-            }
-
-            if (onInfo) {
-                SearchInfo info{};
-
-                info.depth = depth;
-                info.selectiveDepth = context.selectiveDepth;
-                
-                const uint64_t totalNodes = shared->nodes.load(std::memory_order_relaxed);
-                info.nodes = totalNodes;
-
-                info.time = std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - start).count();
-
-                info.nodesPerSecond = totalNodes * 1000 / static_cast<uint64_t>(std::max<uint64_t>(1, info.time));
-
-                info.currentMove = move;
-                info.currentMoveNumber = static_cast<int>(moveIndex + 1);
-                info.hasCurrentMove = true;
-
-                onInfo(info);
-            }
-
-            Undo undo = makeMove(position, move);
-
-            int score = 0;
-
-            bool completed = false;
-            
-            if (moveIndex == 0) {
-                completed = negamax(position, depth - 1, 1, -beta, -alpha, context, tt, score);
-                score = -score;
-            } else {
-                completed = negamax(position, depth - 1, 1, -alpha - 1, -alpha, context, tt, score);
-                score = -score;
-
-                if (completed && score > alpha && score < beta) {
-                    completed = negamax(position, depth - 1, 1, -beta, -alpha, context, tt, score);
-                    score = -score;
-                }
-            }
-
-            unmakeMove(position, move, undo);
-
-            if (!completed) {
-                completedIteration = false;
-                break;
-            }
-
-            if (score > iterationBestScore) {
-                iterationBestScore = score;
-                iterationBestMove  = move;
-                iterationHasMove   = true;
-
-                context.pv[0][0] = move;
-
-                for (int i = 1; i < context.pvLength[1]; ++i) {
-                    context.pv[0][i] = context.pv[1][i];
-                }
-
-                context.pvLength[0] = context.pvLength[1];
-            }
-
-            alpha = std::max(alpha, score);
+        if (depth > 1) {
+            alpha = std::max(-INFINITY_SCORE, result.score - delta);
+            beta  = std::min( INFINITY_SCORE, result.score + delta);
         }
 
-        if (!completedIteration || !iterationHasMove) {
+        bool iterationCompleted = false;
+
+        Move iterationBestMove{};
+        int iterationBestScore = -INFINITY_SCORE;
+
+        while (!iterationCompleted) {
+            context.pvLength.fill(0);
+            context.selectiveDepth = 0;
+
+            iterationBestScore    = -INFINITY_SCORE;
+            bool iterationHasMove = false;
+            bool completedSearch  = true;
+
+            int searchAlpha = alpha;
+
+            for (std::size_t moveIndex = 0; moveIndex < moves.size; ++moveIndex) {
+                if (context.shouldStop()) {
+                    completedSearch = false;
+                    break;
+                }
+
+                const Move& move = moves[moveIndex];
+
+                if (onInfo) {
+                    SearchInfo info{};
+
+                    info.depth = depth;
+                    info.selectiveDepth = context.selectiveDepth;
+
+                    const uint64_t totalNodes = shared->nodes.load(std::memory_order_relaxed);
+                    info.nodes   = totalNodes;
+
+                    info.time = std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - start).count();
+
+                    info.nodesPerSecond = totalNodes * 1000 / static_cast<uint64_t>(std::max<uint64_t>(1, info.time));
+
+                    info.currentMove = move;
+                    info.currentMoveNumber = static_cast<int>(moveIndex + 1);
+
+                    info.hasCurrentMove = true;
+
+                    onInfo(info);
+                }
+
+                Undo undo = makeMove(position, move);
+
+                int score = 0;
+                bool completed = false;
+
+                if (moveIndex == 0) {
+                    completed = negamax(position, depth - 1, 1, -beta, -searchAlpha, context, tt, score);
+                    score = -score;
+                } else {
+                    completed = negamax(position, depth - 1, 1, -searchAlpha - 1, -searchAlpha, context, tt, score);
+                    score = -score;
+
+                    if (completed && score > searchAlpha && score < beta) {
+                        completed = negamax(position, depth - 1, 1, -beta, -searchAlpha, context, tt, score);
+                        score = -score;
+                    }
+                }
+
+                unmakeMove(position, move, undo);
+
+                if (!completed) {
+                    completedSearch = false;
+                    break;
+                }
+
+                if (score > iterationBestScore) {
+                    iterationBestScore = score;
+                    iterationBestMove  = move;
+                    iterationHasMove   = true;
+
+                    context.pv[0][0] = move;
+
+                    for (int i = 1; i < context.pvLength[1]; ++i) {
+                        context.pv[0][i] = context.pv[1][i];
+                    }
+
+                    context.pvLength[0] = context.pvLength[1];
+                }
+
+                searchAlpha = std::max(searchAlpha, score);
+
+                if (searchAlpha >= beta) {
+                    break;
+                }
+            }
+
+            if (!completedSearch || !iterationHasMove) {
+                iterationCompleted = false;
+                break;
+            }
+
+            if (iterationBestScore <= alpha) {
+                alpha = std::max(-INFINITY_SCORE, alpha - delta);
+                delta = std::min(MAX_ASPIRATION_WINDOW, delta * 2);
+                continue;
+            }
+
+            if (iterationBestScore >= beta) {
+                beta  = std::min(INFINITY_SCORE, beta + delta);
+                delta = std::min(MAX_ASPIRATION_WINDOW, delta * 2);
+                continue;
+            }
+
+            iterationCompleted = true;
+        }
+
+        if (!iterationCompleted) {
             break;
         }
 
         result.bestMove = iterationBestMove;
-        result.score = iterationBestScore;
-        result.depth = depth;
-        result.hasMove = true;
+        result.score    = iterationBestScore;
+        result.depth    = depth;
+        result.hasMove  = true;
+
         result.nodes = shared->nodes.load(std::memory_order_relaxed);
 
         tt.store(position.hash, depth, scoreToTT(result.score, 0), Bound::Exact, result.bestMove, true);
 
         Move pvMove = result.bestMove;
-
         orderMoves(position, moves, context, 0, &pvMove);
 
         if (onInfo) {
@@ -438,8 +519,9 @@ SearchResult findBestMove(Position& position, const SearchLimits& limits, Transp
             info.depth = depth;
             info.selectiveDepth = context.selectiveDepth;
             info.score = result.score;
-            
+
             const uint64_t totalNodes = shared->nodes.load(std::memory_order_relaxed);
+
             info.nodes = totalNodes;
 
             info.time = std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - start).count();
@@ -455,7 +537,8 @@ SearchResult findBestMove(Position& position, const SearchLimits& limits, Transp
             onInfo(info);
         }
 
-        if (context.softDeadline && Clock::now() >= *context.softDeadline) {
+        if (context.softDeadline &&
+            Clock::now() >= *context.softDeadline) {
             break;
         }
     }

@@ -5,34 +5,7 @@
 #include "evaluation/helpers.hpp"
 #include "zobrist/zobrist.hpp"
 
-/**
- * @todo
- * - Pawns
- *   - Connected pawns
- *   - Protected passing pawns
- *   - Passed pawns candidates
- *   - Races
- *   - King distance
- */
-
 namespace athena::Evaluation {
-
-constexpr Bitboard passedPawnMask(Colour colour, Square square) {
-    Bitboard mask = 0;
-
-    int file = fileOf(square);
-    int rank = rankOf(square);
-
-    int direction = colour == Colour::White ? 1 : -1;
-
-    for (int f = std::max(0, file - 1); f <= std::min(7, file + 1); ++f) {
-        for (int r = rank + direction; r >= 0 && r < 8; r += direction) {
-            mask |= bit(makeSquare(f, r));
-        }
-    }
-
-    return mask;
-}
 
 constexpr std::size_t PAWN_HASH_SIZE = 1 << 16;
 
@@ -116,44 +89,6 @@ static Score evaluateIsolatedPawns(const Position& position) {
     return score;
 }
 
-constexpr int PASSED_PAWN_MG[8] = {
-    0,  5, 10, 20, 35, 55, 85, 0
-};
-
-constexpr int PASSED_PAWN_EG[8] = {
-    0, 10, 20, 35, 60, 100, 160, 0
-};
-
-static Score evaluatePassedPawns(const Position& position) {
-    Score score{};
-
-    for (int colour = 0; colour < 2; ++colour) {
-        Colour side = static_cast<Colour>(colour);
-        int sign = side == Colour::White ? 1 : -1;
-
-        Bitboard pawns = position.getPieces(side, PieceType::Pawn);
-        Bitboard enemyPawns =
-            position.getPieces(opposite(side), PieceType::Pawn);
-
-        while (pawns) {
-            Square square = static_cast<Square>(std::countr_zero(pawns));
-
-            pawns &= pawns - 1;
-
-            if (enemyPawns & passedPawnMask(side, square)) {
-                continue;
-            }
-
-            int relativeRank = side == Colour::White ? rankOf(square) : 7 - rankOf(square);
-
-            score.mg += sign * PASSED_PAWN_MG[relativeRank];
-            score.eg += sign * PASSED_PAWN_EG[relativeRank];
-        }
-    }
-
-    return score;
-}
-
 static Bitboard pawnAttacks(const Position& position, Colour colour) {
     Bitboard pawns = position.getPieces(colour, PieceType::Pawn);
     Bitboard attacks = 0;
@@ -166,6 +101,161 @@ static Bitboard pawnAttacks(const Position& position, Colour colour) {
     }
 
     return attacks;
+}
+
+constexpr int PASSED_PAWN_MG[8] = {
+    0,  5, 10, 20, 35, 55, 85, 0
+};
+
+constexpr int PASSED_PAWN_EG[8] = {
+    0, 10, 20, 35, 60, 100, 160, 0
+};
+
+constexpr int PROTECTED_PASSED_PAWN_MG = 8;
+constexpr int PROTECTED_PASSED_PAWN_EG = 15;
+
+static Score evaluatePassedPawns(const Position& position) {
+    Score score{};
+
+    for (int colour = 0; colour < 2; ++colour) {
+        Colour side = static_cast<Colour>(colour);
+        int sign = side == Colour::White ? 1 : -1;
+
+        Bitboard pawns      = position.getPieces(side, PieceType::Pawn);
+        Bitboard enemyPawns = position.getPieces(opposite(side), PieceType::Pawn);
+
+        Bitboard friendlyAttacks = pawnAttacks(position, side);
+
+        while (pawns) {
+            Square square = static_cast<Square>(std::countr_zero(pawns));
+            pawns &= pawns - 1;
+
+            if (enemyPawns & passedPawnMask(side, square)) {
+                continue;
+            }
+
+            int relativeRank = side == Colour::White ? rankOf(square) : 7 - rankOf(square);
+
+            score.mg += sign * PASSED_PAWN_MG[relativeRank];
+            score.eg += sign * PASSED_PAWN_EG[relativeRank];
+
+            if (friendlyAttacks & bit(square)) {
+                score.mg += sign * PROTECTED_PASSED_PAWN_MG;
+                score.eg += sign * PROTECTED_PASSED_PAWN_EG;
+            }
+        }
+    }
+
+    return score;
+}
+
+
+constexpr int CANDIDATE_PASSED_PAWN_MG[8] = {
+    0, 2, 4, 7, 12, 20, 32, 0
+};
+
+constexpr int CANDIDATE_PASSED_PAWN_EG[8] = {
+    0, 4, 8, 14, 24, 40, 64, 0
+};
+
+static Score evaluateCandidatePassedPawns(const Position& position) {
+    Score score{};
+
+    for (int colour = 0; colour < 2; ++colour) {
+        Colour side = static_cast<Colour>(colour);
+        int sign = side == Colour::White ? 1 : -1;
+
+        Bitboard pawns      = position.getPieces(side, PieceType::Pawn);
+        Bitboard enemyPawns = position.getPieces(opposite(side), PieceType::Pawn);
+
+        Bitboard friendlyAttacks = pawnAttacks(position, side);
+
+        while (pawns) {
+            Square square = static_cast<Square>(std::countr_zero(pawns));
+            pawns &= pawns - 1;
+
+            Bitboard passedMask = passedPawnMask(side, square);
+
+            if (!(enemyPawns & passedMask)) {
+                continue;
+            }
+
+            if (enemyPawns & fileMask(fileOf(square)) & passedMask) {
+                continue;
+            }
+
+            Bitboard enemyBlockers =
+                enemyPawns & passedMask & ~fileMask(fileOf(square));
+
+            int enemyCount = std::popcount(enemyBlockers);
+
+            int friendlySupport = std::popcount(friendlyAttacks & bit(square));
+
+            if (friendlySupport == 0 || friendlySupport < enemyCount) {
+                continue;
+            }
+
+            int relativeRank = side == Colour::White ? rankOf(square) : 7 - rankOf(square);
+
+            score.mg += sign * CANDIDATE_PASSED_PAWN_MG[relativeRank];
+            score.eg += sign * CANDIDATE_PASSED_PAWN_EG[relativeRank];
+        }
+    }
+
+    return score;
+}
+
+constexpr int CONNECTED_PAWN_MG[8] = {
+    0, 2, 4, 6, 9, 12, 15, 0
+};
+
+constexpr int CONNECTED_PAWN_EG[8] = {
+    0, 3, 5, 8, 12, 17, 22, 0
+};
+
+static Score evaluateConnectedPawns(const Position& position) {
+    Score score{};
+
+    for (int colour = 0; colour < 2; ++colour) {
+        Colour side = static_cast<Colour>(colour);
+        int sign = side == Colour::White ? 1 : -1;
+
+        Bitboard pawns   = position.getPieces(side, PieceType::Pawn);
+        Bitboard attacks = pawnAttacks(position, side);
+
+        Bitboard allPawns = pawns;
+
+        while (pawns) {
+            Square square = static_cast<Square>(std::countr_zero(pawns));
+            pawns &= pawns - 1;
+
+            int file = fileOf(square);
+            int rank = rankOf(square);
+
+            bool supported = attacks & bit(square);
+
+            bool phalanx = false;
+
+            if (file > 0) {
+                phalanx |= allPawns & bit(makeSquare(file - 1, rank));
+            }
+
+            if (file < 7) {
+                phalanx |= allPawns & bit(makeSquare(file + 1, rank));
+            }
+
+            if (!supported && !phalanx) {
+                continue;
+            }
+
+            int relativeRank = side == Colour::White ? rank : 7 - rank;
+
+            score.mg += sign * CONNECTED_PAWN_MG[relativeRank];
+            score.eg += sign * CONNECTED_PAWN_EG[relativeRank];
+        }
+    }
+
+    return score;
 }
 
 static Score evaluateBackwardPawns(const Position& position) {
@@ -258,6 +348,8 @@ static Score evaluatePawnStructureUncached(const Position& position) {
     score += evaluateDoubledPawns(position);
     score += evaluateIsolatedPawns(position);
     score += evaluatePassedPawns(position);
+    score += evaluateCandidatePassedPawns(position);
+    score += evaluateConnectedPawns(position);
     score += evaluateBackwardPawns(position);
     score += evaluatePawnIslands(position);
 

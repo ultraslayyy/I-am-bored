@@ -15,6 +15,7 @@ add_executable(athena
     src/chess/fen.cpp
 
     src/evaluation/bishops.cpp
+    src/evaluation/endgame.cpp
     src/evaluation/evaluation.cpp
     src/evaluation/helpers.cpp
     src/evaluation/king.cpp
@@ -30,6 +31,7 @@ add_executable(athena
     src/search/helpers.cpp
     src/search/negamax.cpp
     src/search/search.cpp
+    src/search/see.cpp
 
     src/tt/transposition_table.cpp
 

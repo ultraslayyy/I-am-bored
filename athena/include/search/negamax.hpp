@@ -6,7 +6,7 @@
 
 namespace athena::Search {
 
-bool negamax(Position& position, int depth, int ply, int alpha, int beta, SearchContext& context, TranspositionTable& tt, int& result);
+bool negamax(Position& position, int depth, int ply, int alpha, int beta, SearchContext& context, TranspositionTable& tt, int& result, bool allowNullMove = true);
 
 bool isTacticalMove(const Position& position, const Move& move);
 

@@ -462,6 +462,37 @@ void unmakeMove(Position& pos, Move move, const Undo& undo) {
     pos.hash           = undo.hash;
 }
 
+Undo makeNullMove(Position& position) {
+    Undo undo{};
+
+    undo.castlingRights = position.castlingRights;
+    undo.enPassant      = position.enPassant;
+    undo.halfmoveClock  = position.halfmoveClock;
+    undo.fullmoveNumber = position.fullmoveNumber;
+    undo.sideToMove     = position.sideToMove;
+    undo.hash           = position.hash;
+
+    position.hash ^= Zobrist::enPassantKey(position.enPassant);
+
+    position.enPassant = NO_SQUARE;
+
+    position.sideToMove = opposite(position.sideToMove);
+    position.hash ^= Zobrist::sideKey();
+
+    position.hash ^= Zobrist::enPassantKey(position.enPassant);
+
+    return undo;
+}
+
+void unmakeNullMove(Position& position, const Undo& undo) {
+    position.castlingRights = undo.castlingRights;
+    position.enPassant      = undo.enPassant;
+    position.halfmoveClock  = undo.halfmoveClock;
+    position.fullmoveNumber = undo.fullmoveNumber;
+    position.sideToMove     = undo.sideToMove;
+    position.hash           = undo.hash;
+}
+
 void generateLegalMoves(const Position& pos, MoveList& moves) {
     MoveList pseudoLegal;
     generatePseudoLegalMoves(pos, pseudoLegal);

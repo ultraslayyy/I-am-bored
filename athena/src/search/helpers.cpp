@@ -2,6 +2,7 @@
 
 #include "chess/bit.hpp"
 #include "evaluation/evaluation.hpp"
+#include "search/see.hpp"
 
 namespace athena::Search {
 
@@ -43,27 +44,7 @@ int pieceValue(PieceType type) {
     return Evaluation::MATERIAL_VALUES[static_cast<int>(type)];
 }
 
-static PieceType pieceTypeAt(const Position& position, Square square, Colour side) {
-    constexpr PieceType TYPES[] = {
-        PieceType::Pawn,
-        PieceType::Knight,
-        PieceType::Bishop,
-        PieceType::Rook,
-        PieceType::Queen,
-        PieceType::King
-    };
-
-    for (PieceType type : TYPES) {
-        if (position.getPieces(side, type) & bit(square)) {
-            return type;
-        }
-    }
-
-    return PieceType::None;
-}
-
 static int scoreMove(const Position& position, const Move& move, const SearchContext& context, int ply, const Move* ttMove) {
-    constexpr int CAPUTRE_BASE   = 100000;
     constexpr int PROMOTION_BASE = 200000;
     constexpr int KILLER_1_SCORE = 90000;
     constexpr int KILLER_2_SCORE = 80000;
@@ -79,22 +60,13 @@ static int scoreMove(const Position& position, const Move& move, const SearchCon
     const Square from = move.from();
     const Square to   = move.to();
 
-    const PieceType attacker = pieceTypeAt(position, from, us);
-
     int score = 0;
 
     bool isCapture   = position.occupied(to, enemy);
-    PieceType victim = PieceType::None;
 
     if (isCapture) {
-        victim = pieceTypeAt(position, to, enemy);
-    } else if (attacker == PieceType::Pawn && fileOf(from) != fileOf(to)) {
-        isCapture = true;
-        victim = PieceType::Pawn;
-    }
-
-    if (isCapture) {
-        score += CAPUTRE_BASE + pieceValue(victim) * 10 - pieceValue(attacker);
+        const int seeScore = staticExchangeEvaluation(position, move);
+        score += seeScore >= 0 ? 100000 + seeScore : 50000 + seeScore;
     }
 
     if (move.isPromotion()) {

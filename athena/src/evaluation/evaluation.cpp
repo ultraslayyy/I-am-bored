@@ -1,4 +1,5 @@
 #include "evaluation/bishops.hpp"
+#include "evaluation/endgame.hpp"
 #include "evaluation/evaluation.hpp"
 #include "evaluation/helpers.hpp"
 #include "evaluation/king.hpp"
@@ -16,6 +17,7 @@ int evaluate(const Position& position) {
     score += evaluateMaterial(position);
     score += evaluatePieceSquareTables(position);
     score += evaluatePawnStructure(position);
+    score += evaluatePassedPawnEndgame(position);
     score += evaluateBishopPair(position);
     score += evaluateMobility(position);
     score += evaluateRookFiles(position);
