@@ -1,6 +1,6 @@
 #pragma once
 
-#include "chess_types.hpp"
+#include "chess/chess_types.hpp"
 
 namespace athena::Evaluation {
 
@@ -18,11 +18,7 @@ struct Score {
     int mg = 0;
     int eg = 0;
 
-    constexpr Score& operator+=(Score other) {
-        mg += other.mg;
-        eg += other.eg;
-        return *this;
-    }
+    constexpr Score& operator+=(Score other);
 };
 
 int evaluate(const Position& position);
@@ -30,3 +26,5 @@ int evaluate(const Position& position);
 int gamePhase(const Position& position);
 
 }
+
+#include "evaluation.inl"

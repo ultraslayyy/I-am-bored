@@ -57,11 +57,10 @@ struct Position {
     Bitboard occupancy() const;
 
     Bitboard getPieces(Colour colour, PieceType type) const;
+    bool pieceAt(Square square, Piece& result) const;
 
     bool occupied(Square square) const;
     bool occupied(Square square, Colour colour) const;
-
-    bool pieceAt(Square square, Piece& result) const;
 
     void clear();
 };
@@ -69,27 +68,13 @@ struct Position {
 struct Move {
     uint16_t data = 0;
 
-    static constexpr Move create(Square from, Square to, PieceType promotion = PieceType::None) {
-        uint16_t promo = promotion == PieceType::None ? 0 : static_cast<uint16_t>(promotion);
-        return {static_cast<uint16_t>(from | (to << 6) | (promo << 12))};
-    }
+    static constexpr Move create(Square from, Square to, PieceType promotion = PieceType::None);
 
-    constexpr Square from() const {
-        return data & 0x3F;
-    }
+    constexpr Square from() const;
+    constexpr Square to() const;
 
-    constexpr Square to() const {
-        return (data >> 6) & 0x3F;
-    }
-
-    constexpr PieceType promotion() const {
-        uint8_t value = (data >> 12) & 0x7;
-        return value == 0 ? PieceType::None : static_cast<PieceType>(value);
-    }
-
-    constexpr bool isPromotion() const {
-        return promotion() != PieceType::None;
-    }
+    constexpr PieceType promotion() const;
+    constexpr bool isPromotion() const;
 
     constexpr bool operator==(const Move&) const = default;
 };
@@ -100,25 +85,12 @@ struct MoveList {
     std::array<Move, CAPACITY> moves{};
     size_t size = 0;
 
-    void push(Move move) {
-        if (size >= CAPACITY) {
-            throw std::overflow_error("Move list overflow.");
-        }
+    void push(Move move);
 
-        moves[size++] = move;
-    }
+    const Move* begin() const;
+    const Move* end() const;
 
-    const Move* begin() const {
-        return moves.data();
-    }
-
-    const Move* end() const {
-        return moves.data() + size;
-    }
-
-    const Move& operator[](size_t index) const {
-        return moves[index];
-    }
+    const Move& operator[](size_t index) const;
 };
 
 struct Undo {
@@ -138,3 +110,5 @@ struct Undo {
 };
 
 } // namespace athena
+
+#include "chess_types.inl"

@@ -1,6 +1,8 @@
-#include "uci.hpp"
+#include "uci/uci.hpp"
 
-#include "chess.hpp"
+#include "chess/bit.hpp"
+#include "chess/fen.hpp"
+#include "chess/chess.hpp"
 
 #include <algorithm>
 #include <iostream>
@@ -54,7 +56,9 @@ bool isGoParameter(const std::string& token) {
 
 } // namespace
 
-UCI::UCI() : position_(fromFen(START_FEN)), tt_(std::make_unique<Search::TranspositionTable>(64)) {}
+UCI::UCI() : position_(fromFen(START_FEN)), tt_(std::make_unique<Search::TranspositionTable>(64)) {
+    openingBook_.load(bookFile_);
+}
 
 UCI::~UCI() {
     stopSearch();
@@ -135,11 +139,19 @@ void UCI::identify() {
     send("id name Lynx");
     send("id author Ultra");
 
-    send("option name Hash type spin default 64 min 1 max 4096");
+    // General
     send("option name Move Overhead type spin default 10 min 0 max 5000");
     send("option name Ponder type check default false");
     send("option name Threads type spin default 1 min 1 max 64");
+
+    // Hash
+    send("option name Hash type spin default 64 min 1 max 4096");
     send("option name Clear Hash type button");
+
+    // Book
+    send("option name OwnBook type check default true");
+    send("option name BookFile type string default book.bin");
+    send("option name Book Depth type spin default 16 min 0 max 100");
 
     send("uciok");
 }
@@ -221,10 +233,12 @@ void UCI::handlePosition(const std::string& command) {
             }
 
             makeMove(newPosition, move);
+            ++currentGamePly_;
         }
     }
 
     position_ = newPosition;
+    currentGamePly_ = 0;
 }
 
 void UCI::handleGo(const std::string& command) {
@@ -320,8 +334,11 @@ void UCI::startSearch(const Search::SearchLimits& limits) {
         searchLimits.control = activeSearchControl_;
     }
 
+    const int searchGamePly   = currentGamePly_;
+    const int searchBookDepth = bookDepth_;
+
     searchThread_ = std::jthread(
-        [this, searchPosition, searchLimits](std::stop_token stopToken) mutable {
+        [this, searchPosition, searchLimits, searchGamePly, searchBookDepth](std::stop_token stopToken) mutable {
 
             auto start = std::chrono::steady_clock::now();
 
@@ -340,7 +357,6 @@ void UCI::startSearch(const Search::SearchLimits& limits) {
                     return;
                 }
 
-                // UCI score representation.
                 constexpr int MATE_THRESHOLD = 29000;
 
                 if (std::abs(info.score) >= MATE_THRESHOLD) {
@@ -376,7 +392,17 @@ void UCI::startSearch(const Search::SearchLimits& limits) {
                 send(output.str());
             };
 
-            Search::SearchResult result = Search::findBestMove(searchPosition, searchLimits, *tt_, stopToken, onInfo);
+            Search::SearchResult result = Search::findBestMove(
+                searchPosition,
+                searchLimits,
+                *tt_,
+                stopToken,
+                onInfo,
+                ownBook_ && openingBook_.isLoaded() ? &openingBook_ : nullptr,
+                &bookRng_,
+                searchGamePly,
+                searchBookDepth
+            );
 
             if (result.hasMove) {
                 send("bestmove " + moveToUci(result.bestMove));
@@ -476,6 +502,34 @@ void UCI::handleSetOption(const std::string& command) {
         }
 
         tt_->clear();
+    } else if (optionName == "OwnBook") {
+        if (value == "true") {
+            ownBook_ = true;
+        } else if (value == "false") {
+            ownBook_ = false;
+        } else {
+            throw std::invalid_argument("OwnBook must be true of false.");
+        }
+    } else if (optionName == "BookFile") {
+        if (value.empty()) {
+            throw std::invalid_argument("BookFile requires a path.");
+        }
+
+        if (!openingBook_.load(value)) {
+            throw std::runtime_error("Failed to load opening book: " + value);
+        }
+        
+        bookFile_ = value;
+
+        send("info string Loaded opening book: " + bookFile_ + " (" + std::to_string(openingBook_.size()) + " entries)");
+    } else if (optionName == "Book Depth") {
+        const int depth = parseInt(value);
+
+        if (depth < 0 || depth > 100) {
+            throw std::invalid_argument("Book Depth must be between 0 and 100.");
+        }
+
+        bookDepth_ = depth;
     }
 }
 

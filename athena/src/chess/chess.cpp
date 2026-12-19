@@ -1,9 +1,12 @@
-#include "chess.hpp"
+#include "chess/attacks.hpp"
+#include "chess/bit.hpp"
+#include "chess/chess.hpp"
+#include "chess/fen.hpp"
 
 #include <iostream>
 #include <sstream>
 
-#include "zobrist.hpp"
+#include "zobrist/zobrist.hpp"
 
 namespace athena {
 
@@ -12,421 +15,6 @@ static Square popLSB(Bitboard& board) {
     Square square = static_cast<Square>(std::countr_zero(board));
     board &= board - 1;
     return square;
-}
-
-Bitboard Position::occupancy(Colour colour) const {
-    Bitboard result = 0;
-
-    for (int i = 0; i < PIECE_TYPES; ++i) {
-        result |= pieces[pieceIndex(colour, static_cast<PieceType>(i))];
-    }
-
-    return result;
-}
-
-Bitboard Position::occupancy() const {
-    return occupancy(Colour::White) | occupancy(Colour::Black);
-}
-
-Bitboard Position::getPieces(Colour colour, PieceType type) const {
-    return pieces[pieceIndex(colour, type)];
-}
-
-bool Position::occupied(Square square) const {
-    return (occupancy() & bit(square)) != 0;
-}
-
-bool Position::occupied(Square square, Colour colour) const {
-    return (occupancy(colour) & bit(square)) != 0;
-}
-
-bool Position::pieceAt(Square square, Piece& result) const {
-    Bitboard mask = bit(square);
-
-    for (int colour = 0; colour < 2; ++colour) {
-        for (int type = 0; type < PIECE_TYPES; ++type) {
-            if (pieces[colour * PIECE_TYPES + type] & mask) {
-                result.colour = static_cast<Colour>(colour);
-                result.type = static_cast<PieceType>(type);
-                return true;
-            }
-        }
-    }
-
-    return false;
-}
-
-void Position::clear() {
-    pieces.fill(0);
-
-    sideToMove = Colour::White;
-    castlingRights = 0;
-    enPassant = NO_SQUARE;
-
-    halfmoveClock = 0;
-    fullmoveNumber = 1;
-}
-
-// Attack tables
-
-namespace Attacks {
-
-static constexpr std::array<std::array<int, 2>, 8> KNIGHT_OFFSETS = {{
-    { 1,  2},
-    { 2,  1},
-    { 2, -1},
-    { 1, -2},
-    {-1, -2},
-    {-2, -1},
-    {-2,  1},
-    {-1,  2}
-}};
-
-static constexpr std::array<std::array<int, 2>, 8> KING_OFFSETS = {{
-    { 1,  0},
-    { 1,  1},
-    { 0,  1},
-    {-1,  1},
-    {-1,  0},
-    {-1, -1},
-    { 0, -1},
-    { 1, -1}
-}};
-
-static constexpr std::array<std::array<int, 2>, 4> BISHOP_DIRECTIONS = {{
-    { 1,  1},
-    {-1,  1},
-    { 1, -1},
-    {-1, -1}
-}};
-
-static constexpr std::array<std::array<int, 2>, 4> ROOK_DIRECTIONS = {{
-    { 1,  0},
-    {-1,  0},
-    { 0,  1},
-    { 0, -1}
-}};
-
-static bool validSquare(int file, int rank) {
-    return file >= 0 && file < 8 && rank >= 0 && rank < 8;
-}
-
-static Bitboard slidingAttacks(Square square, Bitboard occupancy, const auto& directions) {
-    Bitboard attacks = 0;
-
-    const int file = fileOf(square);
-    const int rank = rankOf(square);
-
-    for (const auto& [df, dr] : directions) {
-        int f = file + df;
-        int r = rank + dr;
-
-        while (validSquare(f, r)) {
-            Square target = makeSquare(f, r);
-
-            attacks |= bit(target);
-
-            if (occupancy & bit(target)) {
-                break;
-            }
-
-            f += df;
-            r += dr;
-        }
-    }
-
-    return attacks;
-}
-
-const Tables& tables() {
-    static const Tables instance = [] {
-        Tables t;
-
-        for (int square = 0; square < 64; ++square) {
-            const int file = fileOf(square);
-            const int rank = rankOf(square);
-
-            for (int colour = 0; colour < 2; ++colour) {
-                const int direction = colour == 0 ? 1 : -1;
-
-                for (int df : {-1, 1}) {
-                    int f = file + df;
-                    int r = rank + direction;
-
-                    if (validSquare(f, r)) {
-                        t.pawns[colour][square] |= bit(makeSquare(f, r));
-                    }
-                }
-            }
-
-            for (const auto& [df, dr] : KNIGHT_OFFSETS) {
-                int f = file + df;
-                int r = rank + dr;
-
-                if (validSquare(f, r)) {
-                    t.knights[square] |= bit(makeSquare(f, r));
-                }
-            }
-
-            for (const auto& [df, dr] : KING_OFFSETS) {
-                int f = file + df;
-                int r = rank + dr;
-
-                if (validSquare(f, r)) {
-                    t.kings[square] |= bit(makeSquare(f, r));
-                }
-            }
-        }
-
-        return t;
-    }();
-
-    return instance;
-}
-
-Bitboard pawn(Colour colour, Square square) {
-    return tables().pawns[static_cast<int>(colour)][square];
-}
-
-Bitboard knight(Square square) {
-    return tables().knights[square];
-}
-
-Bitboard king(Square square) {
-    return tables().kings[square];
-}
-
-Bitboard bishop(Square square, Bitboard occupancy) {
-    return slidingAttacks(square, occupancy, BISHOP_DIRECTIONS);
-}
-
-Bitboard rook(Square square, Bitboard occupancy) {
-    return slidingAttacks(square, occupancy, ROOK_DIRECTIONS);
-}
-
-Bitboard queen(Square square, Bitboard occupancy) {
-    return bishop(square, occupancy) | rook(square, occupancy);
-}
-
-Bitboard from(PieceType type, Colour colour, Square square, Bitboard occupancy) {
-    switch (type) {
-        case PieceType::Pawn:
-            return pawn(colour, square);
-
-        case PieceType::Knight:
-            return knight(square);
-
-        case PieceType::Bishop:
-            return bishop(square, occupancy);
-
-        case PieceType::Rook:
-            return rook(square, occupancy);
-
-        case PieceType::Queen:
-            return queen(square, occupancy);
-
-        case PieceType::King:
-            return king(square);
-
-        default:
-            return 0;
-    }
-}
-
-} // namespace Attacks
-
-// FEN
-
-static PieceType pieceTypeFromChar(char c) {
-    switch (static_cast<char>(std::tolower(static_cast<unsigned char>(c)))) {
-        case 'p': return PieceType::Pawn;
-        case 'n': return PieceType::Knight;
-        case 'b': return PieceType::Bishop;
-        case 'r': return PieceType::Rook;
-        case 'q': return PieceType::Queen;
-        case 'k': return PieceType::King;
-        default:
-            throw std::invalid_argument("Invalid FEN piece.");
-    }
-}
-
-static char pieceChar(PieceType type, Colour colour) {
-    constexpr char symbols[] = "PNBRQK";
-
-    char c = symbols[static_cast<int>(type)];
-
-    if (colour == Colour::Black) {
-        c = static_cast<char>(std::tolower(c));
-    }
-
-    return c;
-}
-
-static Square squareFromString(const std::string& str) {
-    if (str == "-") {
-        return NO_SQUARE;
-    }
-
-    if (str.size() != 2 || str[0] < 'a' || str[0] > 'h' || str[1] < '1' || str[1] > '8') {
-        throw std::invalid_argument("Invalid FEN en passant square.");
-    }
-
-    return makeSquare(str[0] - 'a', str[1] - '1');
-}
-
-Position fromFen(std::string_view fen) {
-    std::istringstream stream{std::string(fen)};
-
-    std::string board;
-    std::string turn;
-    std::string castling;
-    std::string ep;
-
-    Position pos;
-
-    if (!(stream >> board >> turn >> castling >> ep >> pos.halfmoveClock >> pos.fullmoveNumber)) {
-        throw std::invalid_argument("Incomplete FEN.");
-    }
-
-    int rank = 7;
-    int file = 0;
-
-    for (char c : board) {
-        if (c == '/') {
-            if (file != 8 || rank == 0) {
-                throw std::invalid_argument("Invalid FEN board.");
-            }
-
-            --rank;
-            file = 0;
-            continue;
-        }
-
-        if (c >= '1' && c <= '8') {
-            file += c - '0';
-
-            if (file > 8) {
-                throw std::invalid_argument("Invalid FEN rank.");
-            }
-
-            continue;
-        }
-
-        if (file >= 8 || rank < 0) {
-            throw std::invalid_argument("Invalid FEN board.");
-        }
-
-        PieceType type = pieceTypeFromChar(c);
-
-        Colour colour = std::isupper(static_cast<unsigned char>(c)) ? Colour::White : Colour::Black;
-
-        Square square = makeSquare(file++, rank);
-
-        pos.pieces[pieceIndex(colour, type)] |= bit(square);
-    }
-
-    if (rank != 0 || file != 8) {
-        throw std::invalid_argument("Invalid FEN board dimensions.");
-    }
-
-    if (turn == "w") {
-        pos.sideToMove = Colour::White;
-    } else if (turn == "b") {
-        pos.sideToMove = Colour::Black;
-    } else {
-        throw std::invalid_argument("Invalid FEN side to move.");
-    }
-
-    pos.castlingRights = 0;
-
-    if (castling != "-") {
-        for (char c : castling) {
-            switch (c) {
-                case 'K': pos.castlingRights |= 1; break;
-                case 'Q': pos.castlingRights |= 2; break;
-                case 'k': pos.castlingRights |= 4; break;
-                case 'q': pos.castlingRights |= 8; break;
-                default:
-                    throw std::invalid_argument("Invalid FEN castling rights.");
-            }
-        }
-    }
-
-    pos.enPassant = squareFromString(ep);
-
-    if (std::popcount(pos.getPieces(Colour::White, PieceType::King)) != 1 ||
-        std::popcount(pos.getPieces(Colour::Black, PieceType::King)) != 1) {
-        throw std::invalid_argument("FEN must contain exactly one king per side.");
-    }
-
-    if (/*pos.halfmoveClock > 65535 ||*/ pos.fullmoveNumber == 0) {
-        throw std::invalid_argument("Invalid FEN counters.");
-    }
-
-    pos.hash = Zobrist::computeHash(pos);
-
-    return pos;
-}
-
-std::string toFen(const Position& pos) {
-    std::string result;
-
-    for (int rank = 7; rank >= 0; --rank) {
-        int empty = 0;
-
-        for (int file = 0; file < 8; ++file) {
-            Square square = makeSquare(file, rank);
-
-            Piece piece;
-
-            if (!pos.pieceAt(square, piece)) {
-                ++empty;
-                continue;
-            }
-
-            if (empty > 0) {
-                result += static_cast<char>('0' + empty);
-                empty = 0;
-            }
-
-            result += pieceChar(piece.type, piece.colour);
-        }
-
-        if (empty > 0) {
-            result += static_cast<char>('0' + empty);
-        }
-
-        if (rank > 0) {
-            result += '/';
-        }
-    }
-
-    result += pos.sideToMove == Colour::White ? " w " : " b ";
-
-    if (pos.castlingRights == 0) {
-        result += "-";
-    } else {
-        if (pos.castlingRights & 1) result += 'K';
-        if (pos.castlingRights & 2) result += 'Q';
-        if (pos.castlingRights & 4) result += 'k';
-        if (pos.castlingRights & 8) result += 'q';
-    }
-
-    result += ' ';
-
-    if (pos.enPassant == NO_SQUARE) {
-        result += '-';
-    } else {
-        result += static_cast<char>('a' + fileOf(pos.enPassant));
-        result += static_cast<char>('1' + rankOf(pos.enPassant));
-    }
-
-    result += ' ';
-    result += std::to_string(pos.halfmoveClock);
-    result += ' ';
-    result += std::to_string(pos.fullmoveNumber);
-
-    return result;
 }
 
 // Print board
@@ -473,7 +61,6 @@ static void generatePawnMoves(const Position& pos, MoveList& moves) {
 
     Bitboard pawns = pos.getPieces(us, PieceType::Pawn);
 
-    // const Bitboard ownOccupancy =   pos.occupancy(us);
     const Bitboard enemyOccupancy = pos.occupancy(them);
 
     const int direction = us == Colour::White ? 8 : -8;
@@ -609,48 +196,22 @@ static void generateCastlingMoves(const Position& pos, MoveList& moves) {
 
     if (us == Colour::White) {
         // wk: e1 -> g1
-        if ((pos.castlingRights & 1) &&
-            (rooks & bit(7)) &&
-            !pos.occupied(5) &&
-            !pos.occupied(6) &&
-            !isSquareAttacked(pos, 5, them) &&
-            !isSquareAttacked(pos, 6, them)) {
-
+        if ((pos.castlingRights & 1) && (rooks & bit(7)) && !pos.occupied(5) && !pos.occupied(6) && !isSquareAttacked(pos, 5, them) && !isSquareAttacked(pos, 6, them)) {
             moves.push(Move::create(4, 6));
         }
 
         // wq: e1 -> c1
-        if ((pos.castlingRights & 2) &&
-            (rooks & bit(0)) &&
-            !pos.occupied(1) &&
-            !pos.occupied(2) &&
-            !pos.occupied(3) &&
-            !isSquareAttacked(pos, 3, them) &&
-            !isSquareAttacked(pos, 2, them)) {
-
+        if ((pos.castlingRights & 2) && (rooks & bit(0)) && !pos.occupied(1) && !pos.occupied(2) && !pos.occupied(3) && !isSquareAttacked(pos, 3, them) && !isSquareAttacked(pos, 2, them)) {
             moves.push(Move::create(4, 2));
         }
     } else {
         // bk: e8 -> g8
-        if ((pos.castlingRights & 4) &&
-            (rooks & bit(63)) &&
-            !pos.occupied(61) &&
-            !pos.occupied(62) &&
-            !isSquareAttacked(pos, 61, them) &&
-            !isSquareAttacked(pos, 62, them)) {
-
+        if ((pos.castlingRights & 4) && (rooks & bit(63)) && !pos.occupied(61) && !pos.occupied(62) && !isSquareAttacked(pos, 61, them) && !isSquareAttacked(pos, 62, them)) {
             moves.push(Move::create(60, 62));
         }
 
         // bq: e8 -> c8
-        if ((pos.castlingRights & 8) &&
-            (rooks & bit(56)) &&
-            !pos.occupied(57) &&
-            !pos.occupied(58) &&
-            !pos.occupied(59) &&
-            !isSquareAttacked(pos, 59, them) &&
-            !isSquareAttacked(pos, 58, them)) {
-
+        if ((pos.castlingRights & 8) && (rooks & bit(56)) && !pos.occupied(57) && !pos.occupied(58) && !pos.occupied(59) && !isSquareAttacked(pos, 59, them) && !isSquareAttacked(pos, 58, them)) {
             moves.push(Move::create(60, 58));
         }
     }

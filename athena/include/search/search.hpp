@@ -1,7 +1,8 @@
 #pragma once
 
-#include "chess_types.hpp"
-#include "transposition_table.hpp"
+#include "chess/chess_types.hpp"
+#include "tt/transposition_table.hpp"
+#include "opening/polyglot.hpp"
 
 #include <functional>
 #include <memory>
@@ -77,7 +78,7 @@ struct SearchResult {
 
 using InfoCallback = std::function<void(const SearchInfo&)>;
 
-SearchResult findBestMove(Position& position, const SearchLimits& limits, TranspositionTable& tt, std::stop_token stopToken, InfoCallback onInfo = {});
+SearchResult findBestMove(Position& position, const SearchLimits& limits, TranspositionTable& tt, std::stop_token stopToken, InfoCallback onInfo = {}, const Opening::PolyglotBook* book = nullptr, std::mt19937_64* bookRng = nullptr, int gamePly = 0, int bookDepth = 16);
 
 void ponderHit(const std::shared_ptr<SearchControl>& control);
 

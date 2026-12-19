@@ -1,6 +1,6 @@
 #pragma once
 
-#include "chess_types.hpp"
+#include "chess/chess_types.hpp"
 
 #include <cstdint>
 

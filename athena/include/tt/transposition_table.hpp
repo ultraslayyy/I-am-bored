@@ -1,6 +1,6 @@
 #pragma once
 
-#include "chess_types.hpp"
+#include "chess/chess_types.hpp"
 
 #include <mutex>
 #include <optional>
@@ -35,9 +35,7 @@ public:
 
     void store(uint64_t key, int depth, int score, Bound bound, Move bestMove, bool hasMove);
 
-    std::size_t size() const {
-        return entries_.size();
-    }
+    std::size_t size() const;
 
     int hashfull() const;
 

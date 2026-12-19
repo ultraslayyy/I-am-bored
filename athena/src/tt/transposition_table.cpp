@@ -1,4 +1,4 @@
-#include "transposition_table.hpp"
+#include "tt/transposition_table.hpp"
 
 #include <optional>
 
@@ -62,6 +62,10 @@ void TranspositionTable::store(uint64_t key, int depth, int score, Bound bound, 
     entry.bestMove = bestMove;
     entry.hasMove  = hasMove;
     entry.occupied = true;
+}
+
+std::size_t TranspositionTable::size() const {
+    return entries_.size();
 }
 
 int TranspositionTable::hashfull() const {

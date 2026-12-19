@@ -1,8 +1,9 @@
-#include "zobrist.hpp"
+#include "zobrist/zobrist.hpp"
 
+#include <bit>
 #include <random>
 
-#include "chess.hpp"
+#include "chess/bit.hpp"
 
 namespace athena::Zobrist {
 

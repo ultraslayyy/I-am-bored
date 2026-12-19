@@ -1,7 +1,8 @@
 #pragma once
 
-#include "chess_types.hpp"
-#include "search.hpp"
+#include "chess/chess_types.hpp"
+#include "search/search.hpp"
+#include "opening/polyglot.hpp"
 
 #include <memory>
 #include <mutex>
@@ -38,6 +39,15 @@ private:
     int threads_ = 1;
 
     bool ponderEnabled_ = false;
+
+    Opening::PolyglotBook openingBook_;
+    std::mt19937_64 bookRng_{std::random_device{}()};
+
+    bool ownBook_ = true;
+    std::string bookFile_ = "book.bin";
+
+    int bookDepth_ = 16;
+    int currentGamePly_ = 0;
 
     void handleCommand(const std::string& command);
 
