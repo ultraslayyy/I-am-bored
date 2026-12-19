@@ -8,15 +8,38 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 
 add_executable(athena
     src/main.cpp
-    src/chess.cpp
-    src/zobrist.cpp
-    src/evaluation.cpp
-    src/search.cpp
-    src/transposition_table.cpp
-    src/uci.cpp
+
+    src/chess/attacks.cpp
+    src/chess/chess.cpp
+    src/chess/chess_types.cpp
+    src/chess/fen.cpp
+
+    src/evaluation/bishops.cpp
+    src/evaluation/evaluation.cpp
+    src/evaluation/helpers.cpp
+    src/evaluation/king.cpp
+    src/evaluation/material.cpp
+    src/evaluation/mobility.cpp
+    src/evaluation/pawns.cpp
+    src/evaluation/pst.cpp
+    src/evaluation/rooks.cpp
+
+    src/opening/polyglot.cpp
+
+    src/search/context.cpp
+    src/search/helpers.cpp
+    src/search/negamax.cpp
+    src/search/search.cpp
+
+    src/tt/transposition_table.cpp
+
+    src/uci/uci.cpp
+
+    src/zobrist/zobrist.cpp
 )
 
 target_include_directories(athena PRIVATE src)
+target_include_directories(athena PRIVATE include)
 
 if (MSVC)
     target_compile_options(athena PRIVATE /W4 /O2)
