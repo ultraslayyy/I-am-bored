@@ -1,5 +1,8 @@
 # Athena
 
+> [!NOTE]
+> Athena has been moved to her own repository, [ultraslayyy/athena](https://github.com/ultraslayyy/athena). New developments will be made there and this directory will be left as an archive
+
 Athena is a (currently) low-elo chess engine using a negamax searching algorithm.
 
 ## Project structure
