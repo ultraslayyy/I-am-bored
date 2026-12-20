@@ -3,6 +3,7 @@
 #include "chess/bit.hpp"
 #include "chess/chess.hpp"
 #include "search/helpers.hpp"
+#include "search/see.hpp"
 
 namespace athena::Search {
 
@@ -14,7 +15,8 @@ constexpr int NMP_BASE_REDUCTION     = 2;
 constexpr int NMP_VERIFICATION_DEPTH = 6;
 
 // Quiescence
-constexpr int MAX_QUIESCENCE_PLY = 32;
+constexpr int MAX_QUIESCENCE_PLY       =  32;
+constexpr int QUIESCENCE_SEE_THRESHOLD = -100;
 
 bool isTacticalMove(const Position& position, const Move& move) {
     const Colour us    = position.sideToMove;
@@ -38,11 +40,6 @@ bool isTacticalMove(const Position& position, const Move& move) {
     return false;
 }
 
-/**
- * @todo
- * - SEE in quiescence.
- *   - Wary that sometimes losing captures are necessary to avoid a worse outcome
- */
 static bool quiescence(Position& position, int ply, int qply, int alpha, int beta, SearchContext& context, int& result) {
     context.visitNode(ply);
 
@@ -91,15 +88,26 @@ static bool quiescence(Position& position, int ply, int qply, int alpha, int bet
 
     orderMoves(position, moves, context, ply);
 
+    
     for (const Move& move : moves) {
         if (!checked && !isTacticalMove(position, move)) {
             continue;
         }
 
+        const bool isCapture = !move.isPromotion() && isTacticalMove(position, move);
+
+        const int seeScore = (!checked && isCapture) ? staticExchangeEvaluation(position, move) : 0;
+
         Undo undo = makeMove(position, move);
 
-        int score = 0;
+        const bool givesCheck = inCheck(position, position.sideToMove);
 
+        if (!checked && isCapture && seeScore < QUIESCENCE_SEE_THRESHOLD && !givesCheck) {
+            unmakeMove(position, move, undo);
+            continue;
+        }
+
+        int score = 0;
         bool completed;
 
         if (qply >= MAX_QUIESCENCE_PLY) {
@@ -117,7 +125,7 @@ static bool quiescence(Position& position, int ply, int qply, int alpha, int bet
         }
 
         bestScore = std::max(bestScore, score);
-        alpha = std::max(alpha, score);
+        alpha     = std::max(alpha,     score);
 
         if (alpha >= beta) {
             break;
@@ -129,14 +137,32 @@ static bool quiescence(Position& position, int ply, int qply, int alpha, int bet
 }
 
 // LMR (Late Move Reductions)
-static int calculateReduction(int depth, int moveIndex) {
+static int calculateReduction(int depth, int moveIndex, int historyScore, bool pvNode, bool improving) {
     if (depth < MIN_LMR_DEPTH || moveIndex < MIN_LMR_MOVE_INDEX) {
         return 0;
     }
 
-    const double reduction = 0.75 + (std::log(static_cast<double>(depth)) * std::log(static_cast<double>(moveIndex))) / 2.0;
+    const double baseReduction = 0.75 + (std::log(static_cast<double>(depth)) * std::log(static_cast<double>(moveIndex))) / 2.0;
 
-    return std::clamp(static_cast<int>(reduction), 1, depth - 2);
+    int reduction = static_cast<int>(baseReduction);
+
+    constexpr int HISTORY_THRESHOLD = 2048;
+
+    if (pvNode) {
+        --reduction;
+    }
+
+    if (improving) {
+        --reduction;
+    }
+
+    if (historyScore > HISTORY_THRESHOLD) {
+        --reduction;
+    } else if (historyScore < -HISTORY_THRESHOLD) {
+        ++reduction;
+    }
+
+    return std::clamp(reduction, 0, depth - 2);
 }
 
 static bool isKillerMove(const SearchContext& context, int ply, const Move& move) {
@@ -168,6 +194,8 @@ bool negamax(Position& position, int depth, int ply, int alpha, int beta, Search
         return true;
     }
 
+    context.staticEvalValid[ply] = false;
+
     context.pvLength[ply] = ply;
     
     if (depth <= 0) {
@@ -175,6 +203,8 @@ bool negamax(Position& position, int depth, int ply, int alpha, int beta, Search
     }
     
     const int originalAlpha = alpha;
+
+    const bool pvNode = beta - alpha > 1;
 
     auto entry = tt.probe(position.hash);
 
@@ -226,6 +256,20 @@ bool negamax(Position& position, int depth, int ply, int alpha, int beta, Search
 
     const bool nodeInCheck = inCheck(position, position.sideToMove);
 
+    int staticScore = 0;
+    bool improving = false;
+
+    if (!nodeInCheck) {
+        staticScore = evaluateForSideToMove(position);
+
+        if (ply >= 2 && context.staticEvalValid[ply - 2]) {
+            improving = staticScore > context.staticEval[ply - 2];
+        }
+
+        context.staticEval[ply] = staticScore;
+        context.staticEvalValid[ply] = true;
+    }
+
     if (allowNullMove && !nodeInCheck && depth >= MIN_NMP_DEPTH && beta < MATE_SCORE - MAX_SEARCH_PLY && hasNonPawnMaterial(position, position.sideToMove)) {
         const int reduction = NMP_BASE_REDUCTION + depth / 4;
 
@@ -270,6 +314,9 @@ bool negamax(Position& position, int depth, int ply, int alpha, int beta, Search
 
     bool firstMove = true;
 
+    std::array<Move, 256> searchedQuietMoves{};
+    std::size_t searchedQuietCount = 0;
+
     for (std::size_t moveIndex = 0; moveIndex < moves.size; ++moveIndex) {
         const Move& move = moves[moveIndex];
 
@@ -281,7 +328,8 @@ bool negamax(Position& position, int depth, int ply, int alpha, int beta, Search
         // LMR eligibility
         const bool canReduce = !firstMove && !nodeInCheck && depth >= MIN_LMR_DEPTH && moveIndex >= MIN_LMR_MOVE_INDEX && !tactical && !isTTMove && !killerMove;
 
-        const int reduction = canReduce ? calculateReduction(depth, static_cast<int>(moveIndex)) : 0;
+        const int historyScore = context.history[static_cast<int>(position.sideToMove)][move.from()][move.to()];
+        const int reduction = canReduce ? calculateReduction(depth, static_cast<int>(moveIndex), historyScore, pvNode, improving) : 0;
 
         Undo undo = makeMove(position, move);
 
@@ -317,6 +365,10 @@ bool negamax(Position& position, int depth, int ply, int alpha, int beta, Search
             return false;
         }
 
+        if (!tactical) {
+            searchedQuietMoves[searchedQuietCount++] = move;
+        }
+
         firstMove = false;
 
         if (score > bestScore) {
@@ -338,7 +390,11 @@ bool negamax(Position& position, int depth, int ply, int alpha, int beta, Search
         if (alpha >= beta) {
             if (!tactical) {
                 storeKillerMove(context, ply, move);
-                updateHistory(context, position.sideToMove, move, depth);
+                updateHistory(context, position.sideToMove, move, depth, true);
+
+                for (std::size_t i = 0; i + 1 < searchedQuietCount; ++i) {
+                    updateHistory(context, position.sideToMove, searchedQuietMoves[i], depth, false);
+                }
             }
             break;
         }

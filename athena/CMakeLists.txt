@@ -6,9 +6,7 @@ set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
-add_executable(athena
-    src/main.cpp
-
+add_library(athena_core STATIC
     src/chess/attacks.cpp
     src/chess/chess.cpp
     src/chess/chess_types.cpp
@@ -40,11 +38,23 @@ add_executable(athena
     src/zobrist/zobrist.cpp
 )
 
-target_include_directories(athena PRIVATE src)
-target_include_directories(athena PRIVATE include)
+target_include_directories(athena_core PUBLIC src include)
+
+add_executable(athena src/main.cpp)
+
+target_link_libraries(athena PRIVATE athena_core)
 
 if (MSVC)
+    target_compile_options(athena_core PRIVATE /W4 /O2)
     target_compile_options(athena PRIVATE /W4 /O2)
 else()
+    target_compile_options(athena_core PRIVATE -Wall -Wextra -Wpedantic -O3)
     target_compile_options(athena PRIVATE -Wall -Wextra -Wpedantic -O3)
+endif()
+
+# Testing
+include(CTest)
+
+if (BUILD_TESTING)
+    add_subdirectory(tests)
 endif()

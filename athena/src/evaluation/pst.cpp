@@ -116,4 +116,4 @@ Score evaluatePieceSquareTables(const Position& position) {
     return score;
 }
 
-}
+} // namespace athena::Evaluation

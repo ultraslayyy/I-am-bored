@@ -40,6 +40,9 @@ struct SearchContext {
 
     std::array<int, MAX_SEARCH_PLY> pvLength{};
 
+    std::array<int, MAX_SEARCH_PLY> staticEval{};
+    std::array<bool, MAX_SEARCH_PLY> staticEvalValid{};
+
     uint64_t nodes = 0;
 
     int selectiveDepth = 0;
@@ -61,6 +64,6 @@ struct SearchContext {
 };
 
 void storeKillerMove(SearchContext& context, int ply, const Move& move);
-void updateHistory(SearchContext& context, Colour side, const Move& move, int depth);
+void updateHistory(SearchContext& context, Colour side, const Move& move, int depth, bool success);
 
 } // namespace athena::Search

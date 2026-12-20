@@ -90,12 +90,13 @@ void storeKillerMove(SearchContext& context, int ply, const Move& move) {
     killers[0] = {move, true};
 }
 
-void updateHistory(SearchContext& context, Colour side, const Move& move, int depth) {
+void updateHistory(SearchContext& context, Colour side, const Move& move, int depth, bool success) {
     int& score = context.history[static_cast<int>(side)][move.from()][move.to()];
 
     const int bonus = std::min(depth * depth, MAX_HISTORY_SCORE);
+    const int adjustment = success ? bonus : -bonus;
 
-    score += bonus - score * bonus / MAX_HISTORY_SCORE;
+    score += adjustment - score * bonus / MAX_HISTORY_SCORE;
 
     score = std::clamp(score, -MAX_HISTORY_SCORE, MAX_HISTORY_SCORE);
 }
