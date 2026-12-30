@@ -1,0 +1,78 @@
+#ifndef USTD___CONFIG
+#define USTD___CONFIG
+
+// Namespaces
+#define __START_USTD namespace ustd {
+#define __END_USTD }
+
+#define __START_USTD___DETAIL namespace __detail {
+#define __END_USTD___DETAIL }
+
+// Compilers
+#if defined(_MSC_VER)
+#define __USTD_COMPILER_MSVC
+#elif defined(__clang__)
+#define __USTD_COMPILER_CLANG
+#elif defined(__GNUC__)
+#define __USTD_COMPILER_GCC
+#else
+#define __USTD_COMPILER_UNKNOWN
+#endif
+
+// Version specifiers
+#ifdef _MSVC_LANG
+#define __USTD_CPP _MSVC_LANG
+#else
+#define __USTD_CPP __cplusplus
+#endif
+
+#define __USTD_CPP11 (__USTD_CPP >= 201103L)
+#define __USTD_CPP14 (__USTD_CPP >= 201402L)
+#define __USTD_CPP17 (__USTD_CPP >= 201703L)
+#define __USTD_CPP20 (__USTD_CPP >= 202002L)
+#define __USTD_CPP23 (__USTD_CPP >= 202302L)
+#define __USTD_CPP26 (__USTD_CPP >= 202603L)
+
+// Version specific requirements
+#if __USTD_CPP26
+#define __USTD_CONSTEXPR_26 constexpr
+#else
+#define __USTD_CONSTEXPR_26
+#endif
+
+#if __USTD_CPP23
+#define __USTD_DEPRECATED_23 [[deprecated]]
+#else
+#define __USTD_DEPRECATED_23
+#endif
+
+#if __USTD_CPP20
+#define __USTD_CONSTEXPR_20 constexpr
+#else
+#define __USTD_CONSTEXPR_20
+#endif
+
+#if __USTD_CPP17
+#define __USTD_CONSTEXPR_17 constexpr
+#define __USTD_DEPRECATED_17 [[deprecated]]
+#define __USTD_NOEXCEPT_17 noexcept
+#else
+#define __USTD_CONSTEXPR_17
+#define __USTD_DEPRECATED_17
+#define __USTD_NOEXCEPT_17
+#endif
+
+#if __USTD_CPP11
+#define __USTD_NOEXCEPT_11 noexcept
+#else
+#define __USTD_NOEXCEPT_11
+#endif
+
+// Attributes
+#if __USTD_CPP17
+#define __USTD_NODISCARD [[nodiscard]]
+#else
+#define __USTD_NODISCARD
+#endif
+
+#endif // USTD___CONFIG

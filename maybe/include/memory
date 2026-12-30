@@ -1,0 +1,486 @@
+#ifndef USTD_MEMORY
+#define USTD_MEMORY
+
+#include <__builtin>
+#include <__config>
+
+#include <cstddef>     // temporary
+#include <type_traits> // temporary
+#include <iterator>    // temporary
+
+// TODO: In <cstddef>
+// using ptrdiff_t = decltype(static_cast<int*>(nullptr) - static_cast<int*>(nullptr));
+//
+
+__START_USTD
+
+// addressof
+template <class T>
+__USTD_NODISCARD __USTD_CONSTEXPR_17
+T* addressof(T& arg) noexcept {
+    return __detail::builtin_addressof(arg);
+}
+
+template <class T>
+const T* addressof(const T&&) = delete;
+
+// align
+void* align(std::size_t alignment, std::size_t size, void*& ptr, std::size_t& space);
+
+// pointer_traits
+__START_USTD___DETAIL
+
+template <class...>
+using void_t = void;
+
+// pointer_traits::element_type
+template <class Ptr>
+struct pointer_traits_element_type_fallback {};
+
+template <template <class, class...> class Ptr, class T, class... Args>
+struct pointer_traits_element_type_fallback<Ptr<T, Args...>> {
+    using type = T;
+};
+
+template <class Ptr, class = void>
+struct pointer_traits_element_type : pointer_traits_element_type_fallback<Ptr> {};
+
+template <class Ptr>
+struct pointer_traits_element_type<Ptr, void_t<typename Ptr::element_type>> {
+    using type = typename Ptr::element_type;
+};
+
+// pointer_traits::difference_type
+template <class Ptr, class = void>
+struct pointer_traits_difference_type {
+    using type = std::ptrdiff_t;
+};
+
+template <class Ptr>
+struct pointer_traits_difference_type<Ptr, std::void_t<typename Ptr::difference_type>> {
+    using type = typename Ptr::difference_type;
+};
+
+// pointer_traits::rebind
+template <class Ptr, class U>
+struct pointer_traits_rebind_fallback {
+    static_assert(false, "Cannot rebind pointer.");
+};
+
+template <template <class, class...> class Ptr, class T, class... Args, class U>
+struct pointer_traits_rebind_fallback<Ptr<T, Args...>, U> {
+    using type = Ptr<U, Args...>;
+};
+
+template <class Ptr, class U, class = void>
+struct pointer_traits_rebind : pointer_traits_rebind_fallback<Ptr, U> {};
+
+template <class Ptr, class U>
+struct pointer_traits_rebind<Ptr, U, std::void_t<typename Ptr::template rebind<U>>> {
+    using type = typename Ptr::template rebind<U>;
+};
+
+__END_USTD___DETAIL
+
+template <class Ptr>
+struct pointer_traits {
+    using pointer         = Ptr;
+    using element_type    = typename __detail::pointer_traits_element_type<Ptr>::type;
+    using difference_type = typename __detail::pointer_traits_difference_type<Ptr>::type;
+
+    template <class U>
+    using rebind = typename __detail::pointer_traits_rebind<Ptr, U>::type;
+
+    __USTD_NODISCARD
+    static __USTD_CONSTEXPR_20
+    pointer pointer_to(element_type& ref) {
+        return pointer::pointer_to(ref);
+    }
+};
+
+template <class T>
+struct pointer_traits<T*> {
+    using pointer         = T*;
+    using element_type    = T;
+    using difference_type = std::ptrdiff_t;
+
+    template <class U>
+    using rebind = U*;
+
+    __USTD_NODISCARD
+    static __USTD_CONSTEXPR_20
+    pointer pointer_to(element_type& ref) noexcept {
+        return addressof(ref);
+    }
+};
+
+// assume_aligned
+#if __USTD_CPP20
+template <std::size_t N, class T>
+__USTD_NODISCARD constexpr T* assume_aligned(T* ptr) noexcept {
+    static_assert(N != 0 && (N & (N - 1)) == 0);
+
+    if (std::is_constant_evaluated()) {
+        return ptr;
+    }
+
+    return static_cast<T*>(__ustd_builtin_assume_aligned(ptr, N));
+}
+#endif
+
+#if __USTD_CPP17
+// forward decl
+template <class ForwardIterator>
+__USTD_CONSTEXPR_20
+void destroy(ForwardIterator first, ForwardIterator last);
+
+// destroy_at
+template <class T>
+__USTD_CONSTEXPR_20
+void destroy_at(T* p) {
+#if __USTD_CPP20
+    if constexpr (std::is_array_v<T>)
+        destroy(std::begin(*p), std::end(*p));
+    else
+#endif
+        p->~T();
+}
+
+// destroy
+// TODO: ExecutionPolicy variant
+template <class ForwardIterator>
+__USTD_CONSTEXPR_20
+void destroy(ForwardIterator first, ForwardIterator last) {
+    for (; first != last; ++first) {
+        destroy_at(addressof(*first));
+    }
+}
+
+// destroy_n
+// TODO: ExecutionPolicy variant
+template <class ForwardIterator, class Size>
+__USTD_CONSTEXPR_20
+ForwardIterator destroy_n(ForwardIterator first, Size count) {
+    for (; count > 0; (void)++first, --count) {
+        destroy_at(addressof(*first));
+    }
+    return first;
+}
+#endif
+
+__START_USTD___DETAIL
+
+template <class T>
+inline void* voidify(T& obj) noexcept {
+#ifdef __USTD_CPP11
+    return addressof(obj);
+#else // in theory, should never happen
+    return &obj;
+#endif
+}
+
+__END_USTD___DETAIL
+
+// uninitialised_copy
+// TODO: ExecutionPolicy variant
+// TODO: yes, I know UK spelling but shush
+template <class InputIterator, class NoThrowForwardIterator>
+//__USTD_CONSTEXPR_26
+NoThrowForwardIterator uninitialised_copy(InputIterator first, InputIterator last, NoThrowForwardIterator d_first) {
+    using V = typename std::iterator_traits<NoThrowForwardIterator>::value_type;
+    NoThrowForwardIterator current = d_first;
+    try {
+        for (; first != last; ++first, (void)++current) {
+            ::new(__detail::voidify(d_first)) V(*first);
+        }
+        return current;
+    } catch (...) {
+        for (; d_first != current; ++d_first) {
+            d_first->~T();
+        }
+        throw;
+    }
+}
+
+// uninitialised_copy_n
+// TODO: ExecutionPolicy variant
+template <class InputIterator, class Size, class NoThrowForwardIterator>
+//__USTD_CONSTEXPR_26
+NoThrowForwardIterator uninitialised_copy_n(InputIterator first, Size count, NoThrowForwardIterator d_first) {
+    using V = typename std::iterator_traits<NoThrowForwardIterator>::value_type;
+    NoThrowForwardIterator current = d_first;
+    try {
+        for (; count > 0; ++first, (void)++current, --count) {
+            ::new(__detail::voidify(*current)) V(*first);
+        }
+        return current;
+    } catch (...) {
+        for (; d_first != current; ++d_first) {
+            d_first->~T();
+        }
+        throw;
+    }
+}
+
+// uninitialised_fill
+// TODO: ExecutionPolicy variant
+template <class NoThrowForwardIterator, class T
+#if __USTD_CPP26
+= std::iterator_traits<NoThrowForwardIterator>::value_type
+#endif
+>
+//__USTD_CONSTEXPR_26
+void uninitialised_fill(NoThrowForwardIterator first, NoThrowForwardIterator last, const T& value) {
+    using V = typename std::iterator_traits<NoThrowForwardIterator>::value_type;
+    NoThrowForwardIterator current = first;
+    try {
+        for (; current != last; ++current) {
+            ::new (__detail::voidify(*current)) V(value);
+        }
+    } catch (...) {
+        for (; first != current; ++first) {
+            first->~V();
+        }
+        throw;
+    }
+}
+
+// uninitialised_fill_n
+// TODO: ExecutionPolicy variant
+template <class NoThrowForwardIterator, class Size, class T
+#if __USTD_CPP26
+= std::iterator_traits<NoThrowForwardIterator>::value_type
+#endif
+>
+//__USTD_CONSTEXPR_26
+NoThrowForwardIterator uninitialised_fill_n(NoThrowForwardIterator first, Size count, const T& value) {
+    using V = typename std::iterator_traits<NoThrowForwardIterator>::value_type;
+    NoThrowForwardIterator current = first;
+    try {
+        for (; count > 0; ++current, (void)--count) {
+            ::new (__detail::voidify(*current)) V(value);
+        }
+        return current;
+    } catch (...) {
+        for (; first != current; ++first) {
+            first->~V();
+        }
+        throw;
+    }
+}
+
+#if __USTD_CPP17
+// uninitialised_move
+// TODO: ExecutionPolicy variant
+template <class InputIterator, class NoThrowForwardIterator>
+__USTD_CONSTEXPR_26
+NoThrowForwardIterator uninitialised_move(InputIterator first, InputIterator last, NoThrowForwardIterator d_first) {
+    using V = typename std::iterator_traits<NoThrowForwardIterator>::value_type;
+    NoThrowForwardIterator current = d_first;
+    try {
+        for (; first != last; ++first, (void)++current) {
+            void* addr = __detail::voidify(*current);
+            if constexpr (std::is_lvalue_reference_v<decltype(*first)>) {
+                ::new (addr) V(std::move(*first));
+            } else {
+                ::new (addr) V(*first);
+            }
+        }
+        return current;
+    } catch (...) {
+        destroy(d_first, currrent);
+        throw;
+    }
+}
+
+// uninitialised_move_n
+// TODO: ExecutionPolicy variant
+template <class InputIterator, class Size, class NoThrowForwardIterator>
+__USTD_CONSTEXPR_26
+std::pair<InputIterator, NoThrowForwardIterator> uninitialised_move_n(InputIterator first, Size count, NoThrowForwardIterator d_first) {
+    using V = typename std::iterator_traits<NoThrowForwardIterator>::value_type;
+    NoThrowForwardIterator current = d_first;
+    try {
+        for (; count > 0; ++first, (void)++current, --count) {
+            void* addr = __detail::voidify(*current);
+            if constexpr (std::is_lvalue_reference_v<decltype(*first)>) {
+                ::new (addr) V(std::move(*first));
+            } else {
+                ::new (addr) V(*first);
+            }
+        }
+        return {first, current};
+    } catch (...) {
+        destroy(d_first, currrent);
+        throw;
+    }
+}
+
+// uninitialised_default_construct
+// TODO: ExecutionPolicy variant
+template <class NoThrowForwardIterator>
+__USTD_CONSTEXPR_26
+void uninitialised_default_construct(NoThrowForwardIterator first, NoThrowForwardIterator last) {
+    using V = typename std::iterator_traits<NoThrowForwardIterator>::value_type;
+    NoThrowForwardIterator current = first;
+    try {
+        for (; current != last; ++current) {
+            ::new (__detail::voidify(*current)) V;
+        }
+    } catch (...) {
+        destroy(first, current);
+        throw;
+    }
+}
+
+// uninitialised_default_construct_n
+// TODO: ExecutionPolicy variant
+template <class NoThrowForwardIterator, class Size>
+__USTD_CONSTEXPR_26
+NoThrowForwardIterator uninitialised_default_construct_n(NoThrowForwardIterator first, Size count) {
+    using V = typename std::iterator_traits<NoThrowForwardIterator>::value_type;
+    NoThrowForwardIterator current = first;
+    try {
+        for (; count > 0; (void)++current, --count) {
+            ::new (__detail::voidify(*current)) V;
+        }
+        return current;
+    } catch (...) {
+        destroy(first, current);
+        throw;
+    }
+}
+
+// uninitialised_value_construct
+// TODO: ExecutionPolicy variant
+template <class NoThrowForwardIterator>
+__USTD_CONSTEXPR_26
+void uninitialised_value_construct(NoThrowForwardIterator first, NoThrowForwardIterator last) {
+    using V = typename std::iterator_traits<NoThrowForwardIterator>::value_type;
+    NoThrowForwardIterator current = first;
+    try {
+        for (; current != last; ++current) {
+            ::new (__detail::voidify(*current)) V();
+        }
+    } catch (...) {
+        destroy(first, current);
+        throw;
+    }
+}
+
+// uninitialised_value_construct_n
+// TODO: ExecutionPolicy variant
+template <class NoThrowForwardIterator, class Size>
+__USTD_CONSTEXPR_26
+NoThrowForwardIterator uninitialised_value_construct_n(NoThrowForwardIterator first, Size count) {
+    using V = typename std::iterator_traits<NoThrowForwardIterator>::value_type;
+    NoThrowForwardIterator current = first;
+    try {
+        for (; count > 0; (void)++current, --count) {
+            ::new (__detail::voidify(*current)) V();
+        }
+        return current;
+    } catch (...) {
+        destroy(first, current);
+        throw;
+    }
+}
+#endif
+
+// allocator
+template <class T>
+struct allocator {
+    using value_type                             = T;
+    using size_type                              = std::size_t;
+    using difference_type                        = std::ptrdiff_t;
+    using propagate_on_container_move_assignment = std::true_type;
+#if !(__USTD_CPP20)
+    __USTD_DEPRECATED_17 using pointer           = T*;
+    __USTD_DEPRECATED_17 using const_pointer     = const T*;
+    __USTD_DEPRECATED_17 using reference         = T&;
+    __USTD_DEPRECATED_17 using const_reference   = const T&;
+
+    template <class U>
+    __USTD_DEPRECATED_17
+    struct rebind {
+        typedef allocator<U> other;
+    };
+#endif
+
+#if !(__USTD_CPP26)
+    __USTD_DEPRECATED_23 using is_always_equal   = std::true_type;
+#endif
+
+#if __USTD_CPP11
+    __USTD_CONSTEXPR_20 allocator() noexcept;
+    __USTD_CONSTEXPR_20 allocator(const allocator&) noexcept;
+    template <class U>
+    __USTD_CONSTEXPR_20 allocator(const allocator<U>&) noexcept;
+#else
+    allocator() throw();
+    allocator(const allocator& other) throw();
+    template <class U>
+    allocator(const allocator<U>& other) throw();
+#endif
+
+    __USTD_CONSTEXPR_20 ~allocator();
+
+#if !(__USTD_CPP20)
+    __USTD_DEPRECATED_17
+    pointer address(reference x) const __USTD_NOEXCEPT_11;
+    __USTD_DEPRECATED_17
+    const_pointer address(const_reference x) const __USTD_NOEXCEPT_11;
+#endif
+
+#if !(__USTD_CPP20)
+    #if !(__USTD_CPP17)
+        pointer allocate(size_type n, const void* hint = 0);
+    #else
+        T* allocate(std::size_t n, const void* hint);
+    #endif
+#endif
+    __USTD_CONSTEXPR_20 T* allocate(std::size_t n);
+
+#if __USTD_CPP23
+    constexpr std::allocation_result<T*, std::size_t> allocate_at_least(std::size_t n);
+#endif
+
+    __USTD_CONSTEXPR_20 void deallocate(T* p, std::size_t n);
+
+#if !(__USTD_CPP20)
+    #if !(__USTD_CPP11)
+        size_type max_size() const throw();
+        void construct(pointer p, const_reference val);
+        void destroy(pointer p);
+    #else
+        __USTD_DEPRECATED_17 size_type max_size() const noexcept;
+        template <class U, class... Args>
+        __USTD_DEPRECATED_17 void construct(U* p, Args&&... args);
+        template <class U>
+        __USTD_DEPRECATED_17 void destroy(U* p);
+    #endif
+#endif
+
+#if __USTD_CPP11
+    template <class T1, class T2>
+    __USTD_CONSTEXPR_20
+    bool operator==(const allocator<T1>& lhs, const allocator<T2>& rhs) noexcept;
+#else
+    template <class T1, class T2>
+    bool operator==(const allocator<T1>& lhs, const allocator<T2>& rhs) throw();
+#endif
+
+#if !(__USTD_CPP20)
+    #if __USTD_CPP11
+        template <class T1, class T2>
+        bool operator!=(const allocator<T1>& lhs, const allocator<T2>& rhs) noexcept;
+    #else
+        template <class T1, class T2>
+        bool operator!=(const allocator<T1>& lhs, const allocator<T2>& rhs) throw();
+    #endif
+#endif
+};
+
+__END_USTD
+
+#endif // USTD_MEMORY

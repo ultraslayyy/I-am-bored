@@ -1,0 +1,53 @@
+#ifndef USTD___BUILTIN
+#define USTD___BUILTIN
+
+#if defined(__has_builtin)
+#define __USTD_HAS_BUILTIN(x) __has_builtin(x)
+#else
+#define __USTD_HAS_BUILTIN(x) 0
+#endif
+
+#include <__config>
+
+#ifndef USTD_ASSUME_ALIGNED
+    #if defined(__USTD_COMPILER_GCC) || defined(__USTD_COMPILER_CLANG)
+        #define __ustd_builtin_assume_aligned(ptr, alignment) __builtin_assume_aligned(ptr, alignment)
+    #elif defined(__USTD_COMPILER_MSVC)
+        #include <cstdint> // temp
+
+        #define __ustd__builtin_assume_aligned(ptr, alignment) \
+            ((reinterpret_cast<std::uintptr_t>(ptr) % (alignment)) == 0 ? (ptr) : (__asume(0), (ptr)))
+    #else
+        #define __ustd_builtin_assume_aligned(ptr, alignment) (ptr)
+    #endif
+#endif
+
+//#include <type_traits> // C++ STL include temporarily
+
+__START_USTD
+__START_USTD___DETAIL
+
+/* template <class T>
+T* fallback_addressof(T& arg) noexcept {
+    return reinterpret_cast<T*>(&const_cast<char&>(reinterpret_cast<const volatile char&>(arg)));
+}
+
+template <class T>
+std::enable_if<!std::is_object<T>::value, T*>::type
+fallback_addressof(T& arg) noexcept {
+    return &arg;
+} */
+
+template <class T>
+constexpr T* builtin_addressof(T& arg) noexcept {
+//#if __USTD_HAS_BUILTIN(__builtin_addressof) || defined(__USTD_COMPILER_GCC) || defined(__USTD_COMPILER_MSVC)
+    return __builtin_addressof(arg);
+//#else
+//    return fallback_addressof(arg);
+//#endif
+}
+
+__END_USTD___DETAIL
+__END_USTD
+
+#endif // USTD___BUILTIN

@@ -1,0 +1,111 @@
+#ifndef USTD_VECTOR
+#define USTD_VECTOR
+
+#include <__config>
+
+#include <memory_resource> // temporary
+#include <xmemory> // temporary
+
+__START_USTD
+
+template <class T, class Allocator = std::allocator<T>>
+class vector {
+public:
+    // Types
+    using value_type      = T;
+    using allocator_type  = Allocator;
+    using size_type       = std::size_t;
+    using difference_type = std::ptrdiff_t;
+    using reference       = value_type&;
+    using const_reference = const value_type&;
+#if __USTD_CPP11
+    using pointer = std::allocator_traits<Allocator>::pointer;
+#else
+    using pointer = Allocator::pointer;
+#endif
+    // using iterator               = ...
+    // using const_iterator         = ...
+    // using reverse_iterator       = ...
+    // using const_reverse_iterator = ...
+
+    // Constructors
+#if !(__USTD_CPP20) && __USTD_CPP11
+    vector() : vector(Allocator()) {}
+#endif
+    __USTD_CONSTEXPR_20
+    vector() noexcept(noexcept(Allocator())) : vector(Allocator()) {}
+
+    __USTD_CONSTEXPR_20
+    explicit vector(const Allocator& alloc
+#if !(__USTD_CPP11)
+        = Allocator()
+#endif
+    ) __USTD_NOEXCEPT_17;
+
+#if __USTD_CPP11
+    explicit vector(size_type count, const Allocator& alloc = Allocator());
+    __USTD_CONSTEXPR_20
+    vector(size_type count, const T& value, const Allocator& alloc = Allocator());
+#else
+    explicit vector(size_type count, const T& value = T(), const Allocator& alloc = Allocator());
+#endif
+
+    template <class InputIterator>
+    __USTD_CONSTEXPR_20
+    vector(InputIterator first, InputIterator last, const Allocator& alloc = Allocator());
+
+#if __USTD_CPP23
+    // TODO: container-compatible-range
+#endif
+
+    __USTD_CONSTEXPR_20 vector(const vector& other);
+#if __USTD_CPP11
+    __USTD_CONSTEXPR_20 vector(vector&& other) __USTD_NOEXCEPT_17;
+    #if !(__USTD_CPP23)
+        __USTD_CONSTEXPR_20 vector(const vector& other, const Allocator& alloc);
+        __USTD_CONSTEXPR_20 vector(vector&& other, const Allocator& alloc);
+    #else
+        constexpr vector(const vector& other, const std::type_identity<Allocator>& alloc);
+        constexpr vector(vector&& other, const std::type_identity_t<Allocator>& alloc);
+    #endif
+
+    vector(std::initializer_list<T> init, const Allocator& alloc = Allocator());
+#endif
+
+    // Destructors
+    __USTD_CONSTEXPR_20 ~vector();
+
+    // operator=
+    __USTD_CONSTEXPR_20 vector& operator=(const vector& other);
+#if __USTD_CPP11
+    vector& operator=(vector&& other) __USTD_NOEXCEPT_17 /*noexcept(something)*/;
+    __USTD_CONSTEXPR_20 vector& operatpr=(std::initializer_list<value_type> ilist);
+#endif
+
+    // other funcs
+    __USTD_CONSTEXPR_20 void assign(size_type count, const T& value);
+    template <class InputIterator>
+    __USTD_CONSTEXPR_20 void assign(InputIterator first, InputIterator last);
+#if __USTD_CPP11
+    __USTD_CONSTEXPR_20 void assign(std::initializer_list<T> ilist);
+#endif
+
+#if __USTD_CPP23
+    // TODO: assign_range
+#endif
+
+    __USTD_CONSTEXPR_20 allocator_type get_allocator() const __USTD_NOEXCEPT_11;
+};
+
+#if __USTD_CPP17
+namespace pmr {
+
+template <class T>
+using vector = ustd::vector<T, std::pmr::polymorphic_allocator<T>>;
+
+} // namespace pmr
+#endif
+
+__END_USTD
+
+#endif
